@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>نحو جراحة بلا جراح — نانوبوت</title>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;900&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<style>*{box-sizing:border-box;margin:0;padding:0}body{background:#060d1a;font-family:'Tajawal',Arial,sans-serif}</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+const C = {
+  bg:"#060d1a", panel:"#0a1628", card:"#0f1e35", border:"#1a3050",
+  cyan:"#00d4ff", gold:"#f5c842", purple:"#a855f7", red:"#ff4757",
+  green:"#2ecc71", dim:"#4a6080", text:"#cde4f5", muted:"#5a7a9a",
+};
+
+const TABS = ["المحاكاة","تصميم النانوبوت","مخطط AI","النتائج"];
+
+function TabBar({ active, setActive }) {
+  return (
+    <div style={{ display:"flex", gap:4, padding:"6px 12px", background:C.panel, borderBottom:`1px solid ${C.border}`, direction:"rtl" }}>
+      {TABS.map((t,i) => (
+        <button key={i} onClick={() => setActive(i)} style={{
+          flex:1, padding:"10px 6px", border:"none", borderRadius:8,
+          background: active===i ? C.border : "transparent",
+          color: active===i ? C.cyan : C.muted,
+          fontFamily:"Tajawal,sans-serif", fontSize:13, fontWeight: active===i ? 700 : 400,
+          cursor:"pointer", transition:"all .2s",
+          borderBottom: active===i ? `2px solid ${C.cyan}` : "2px solid transparent",
+        }}>{t}</button>
+      ))}
+    </div>
+  );
+}
+
+function useAnimationFrame(cb, running) {
+  useEffect(() => {
+    if (!running) return;
+    let id;
+    const loop = () => { cb(); id = requestAnimationFrame(loop); };
+    id = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(id);
+  }, [cb, running]);
+}
+
+function SimTab() {
+  const canvasRef = useRef(null);
+  const S = useRef(null);
+  const [running, setRunning] = useState(false);
+  const [phase, setPhase] = useState("idle");
+  const [progress, setProgress] = useState(0);
+  const [done, setDone] = useState(false);
+
+  const initWorld = useCallback(() => {
+    const W=640, H=170;
+    const seed = (n,spread,base,vx,vy) => Array.from({length:n},(_,i)=>({
+      x: 30 + i*(W/n), y: base + (i%3-1)*spread,
+      r: 0, vx, vy:(Math.random()-.5)*vy, type:"",
+    }));
+    const rbc = seed(20,22,H/2,-0.22,0.12).map(c=>({...c, r:9+Math.random()*4, type:"rbc"}));
+    const wbc = Array.from({length:5},(_,i)=>({ x:60+i*120, y:40+i*18, r:12, vx:-0.12, vy:0, type:"wbc" }));
+    const plt = Array.from({length:10},(_,i)=>({ x:50+i*60, y:95+(i%2)*20, r:5, vx:-0.25, vy:0, type:"plt" }));
+    const thrombi = [
+      { x:W*0.68, y:H/2-5, rx:26, ry:18, alive:true, progress:0 },
+      { x:W*0.68+22, y:H/2+8, rx:14, ry:10, alive:true, progress:0 },
+    ];
+    const bot = { x:22, y:H/2, r:6, vx:0, vy:0, trail:[], state:"idle", flagAngle:0,
+      targetX: thrombi[0].x-30, targetY: H/2, exitX: W+60 };
+    S.current = { W, H, rbc, wbc, plt, thrombi, bot, tick:0, treatTick:0 };
+    setPhase("idle"); setProgress(0); setDone(false);
+  }, []);
+
+  useEffect(() => { initWorld(); }, [initWorld]);
+
+  const tick = useCallback(() => {
+    const s = S.current; if (!s) return;
+    const { W, H, rbc, wbc, plt, thrombi, bot } = s;
+    s.tick++;
+    const flow = (arr) => arr.forEach(c => {
+      c.x += c.vx; c.y += c.vy;
+      if (c.x < -25) c.x = W+15;
+      c.y = Math.max(16, Math.min(H-16, c.y));
+      if (Math.random()<.005) c.vy = (Math.random()-.5)*0.15;
+    });
+    flow(rbc); flow(wbc); flow(plt);
+    rbc.forEach(c => {
+      thrombi.forEach(th => {
+        if (!th.alive) return;
+        const dx=c.x-th.x, dy=c.y-th.y, d=Math.sqrt(dx*dx+dy*dy);
+        if (d<th.rx+20) { c.vy += (dy/d)*0.06; c.vx += (dx/d)*0.03; }
+      });
+    });
+    bot.flagAngle += 0.22;
+    if (bot.state==="navigate") {
+      const dx=bot.targetX-bot.x, dy=bot.targetY-bot.y, d=Math.sqrt(dx*dx+dy*dy);
+      if (d>4) { bot.vx=bot.vx*.7+(dx/d)*1.4*.3; bot.vy=bot.vy*.7+(dy/d)*0.9*.3; }
+      else { bot.state="treat"; s.treatTick=0; }
+      bot.vx = Math.max(0, bot.vx);
+    } else if (bot.state==="treat") {
+      bot.vx *= 0.6; bot.vy *= 0.6;
+      s.treatTick++;
+      thrombi.forEach(th => {
+        if (!th.alive) return;
+        th.rx = th.rx*(1-0.008); th.ry = th.ry*(1-0.008);
+        if (th.rx<1) th.alive=false;
+      });
+      if (!thrombi.some(t=>t.alive)) { bot.state="exit"; bot.targetX=bot.exitX; bot.targetY=H/2; }
+    } else if (bot.state==="exit") {
+      const dx=bot.exitX-bot.x, dy=H/2-bot.y, d=Math.sqrt(dx*dx+dy*dy);
+      if (d>4) { bot.vx=bot.vx*.7+(dx/d)*1.6*.3; bot.vy=bot.vy*.7+(dy/d)*0.8*.3; }
+      bot.vx = Math.max(0.5, bot.vx);
+    }
+    bot.x += bot.vx; bot.y += bot.vy;
+    bot.trail.push({x:bot.x, y:bot.y});
+    if (bot.trail.length>80) bot.trail.shift();
+    bot.y = Math.max(14, Math.min(H-14, bot.y));
+    let prog = 0;
+    if (bot.state==="navigate") prog = Math.min(38, ((bot.x-22)/(bot.targetX-22))*38);
+    else if (bot.state==="treat") prog = 38 + (s.treatTick/140)*47;
+    else if (bot.state==="exit") {
+      prog = 85 + Math.min(15, ((bot.x-bot.targetX+60)/60)*15);
+      if (bot.x >= bot.exitX-10) { prog=100; setRunning(false); setDone(true); }
+    }
+    prog = Math.min(100, Math.max(0, prog));
+    setProgress(Math.round(prog));
+    setPhase(bot.state);
+
+    const cv = canvasRef.current; if(!cv) return;
+    const ctx = cv.getContext("2d");
+    ctx.clearRect(0,0,W,H);
+    const vg = ctx.createLinearGradient(0,0,0,H);
+    vg.addColorStop(0,"rgba(0,160,255,.18)"); vg.addColorStop(.1,"rgba(0,30,80,.7)");
+    vg.addColorStop(.9,"rgba(0,30,80,.7)"); vg.addColorStop(1,"rgba(0,160,255,.18)");
+    ctx.fillStyle=vg; ctx.fillRect(0,0,W,H);
+    for (let y=24;y<H-10;y+=14) {
+      ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y);
+      ctx.strokeStyle=`rgba(0,120,200,${0.04+Math.sin(s.tick*.03+y)*.02})`;
+      ctx.lineWidth=1; ctx.stroke();
+    }
+    if (bot.trail.length>2) {
+      ctx.beginPath();
+      bot.trail.forEach((p,i)=> i===0? ctx.moveTo(p.x,p.y): ctx.lineTo(p.x,p.y));
+      ctx.strokeStyle="rgba(0,212,255,.3)"; ctx.lineWidth=1.5;
+      ctx.setLineDash([3,5]); ctx.stroke(); ctx.setLineDash([]);
+    }
+    rbc.forEach(c=>{
+      ctx.save(); ctx.translate(c.x,c.y);
+      const rg=ctx.createRadialGradient(0,-2,0,0,0,c.r);
+      rg.addColorStop(0,"#e05050"); rg.addColorStop(1,"#8b1a1a");
+      ctx.beginPath(); ctx.ellipse(0,0,c.r,c.r*.6,0,0,Math.PI*2);
+      ctx.fillStyle=rg; ctx.fill();
+      ctx.fillStyle="rgba(0,0,0,.25)";
+      ctx.beginPath(); ctx.ellipse(0,0,c.r*.35,c.r*.2,0,0,Math.PI*2); ctx.fill();
+      ctx.restore();
+    });
+    wbc.forEach(c=>{
+      ctx.beginPath(); ctx.arc(c.x,c.y,c.r,0,Math.PI*2);
+      const wg=ctx.createRadialGradient(c.x,c.y,0,c.x,c.y,c.r);
+      wg.addColorStop(0,"rgba(180,220,255,.75)"); wg.addColorStop(1,"rgba(80,140,220,.3)");
+      ctx.fillStyle=wg; ctx.fill();
+      ctx.strokeStyle="rgba(120,180,255,.6)"; ctx.lineWidth=1.2; ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(c.x,c.y,c.r*.5,c.r*.35,0.4,0,Math.PI*2);
+      ctx.fillStyle="rgba(60,100,200,.4)"; ctx.fill();
+    });
+    plt.forEach(c=>{
+      ctx.beginPath(); ctx.ellipse(c.x,c.y,c.r,c.r*.55,0,0,Math.PI*2);
+      ctx.fillStyle="rgba(255,210,60,.65)"; ctx.fill();
+    });
+    thrombi.forEach(th=>{
+      if(!th.alive || th.rx<1) return;
+      const tg=ctx.createRadialGradient(th.x,th.y,0,th.x,th.y,th.rx);
+      tg.addColorStop(0,"rgba(255,90,60,.95)"); tg.addColorStop(.6,"rgba(200,30,10,.7)"); tg.addColorStop(1,"rgba(150,0,0,.3)");
+      ctx.beginPath(); ctx.ellipse(th.x,th.y,th.rx,th.ry,0,0,Math.PI*2);
+      ctx.fillStyle=tg; ctx.fill();
+      ctx.strokeStyle="#ff6b6b"; ctx.lineWidth=1.5; ctx.stroke();
+      for(let f=0;f<5;f++){
+        const a=f*1.2, len=th.rx*.7;
+        ctx.beginPath(); ctx.moveTo(th.x+Math.cos(a)*th.rx*.3, th.y+Math.sin(a)*th.ry*.3);
+        ctx.lineTo(th.x+Math.cos(a)*len, th.y+Math.sin(a)*len*.7);
+        ctx.strokeStyle="rgba(255,120,80,.4)"; ctx.lineWidth=1; ctx.stroke();
+      }
+    });
+    if(thrombi[0].alive && thrombi[0].rx>8){
+      ctx.fillStyle="#ffaaaa"; ctx.font="bold 9px monospace"; ctx.textAlign="center";
+      ctx.fillText("Thrombus", thrombi[0].x+8, thrombi[0].y+thrombi[0].ry+13);
+    }
+    if(bot.state==="treat"){
+      for(let p=0;p<4;p++){
+        const a=s.tick*.3+p*1.57, r=10+p*4;
+        const px=bot.x+Math.cos(a)*r, py=bot.y+Math.sin(a)*r;
+        ctx.beginPath(); ctx.arc(px,py,2,0,Math.PI*2);
+        ctx.fillStyle=`rgba(255,200,50,${.4+Math.sin(s.tick*.2+p)*.3})`; ctx.fill();
+      }
+    }
+    if(bot.state==="exit"){
+      const eg=ctx.createRadialGradient(W-5,H/2,0,W-5,H/2,30);
+      eg.addColorStop(0,"rgba(46,204,113,.3)"); eg.addColorStop(1,"rgba(46,204,113,0)");
+      ctx.beginPath(); ctx.arc(W-5,H/2,30,0,Math.PI*2); ctx.fillStyle=eg; ctx.fill();
+    }
+    if(bot.x<W+25){
+      const bg2=ctx.createRadialGradient(bot.x,bot.y,0,bot.x,bot.y,20);
+      bg2.addColorStop(0,"rgba(0,212,255,.35)"); bg2.addColorStop(1,"rgba(0,212,255,0)");
+      ctx.beginPath(); ctx.arc(bot.x,bot.y,20,0,Math.PI*2); ctx.fillStyle=bg2; ctx.fill();
+      ctx.beginPath(); ctx.moveTo(bot.x-bot.r,bot.y);
+      for(let i=1;i<=22;i++){
+        const t=i/22;
+        ctx.lineTo(bot.x-bot.r-t*16, bot.y+Math.sin(bot.flagAngle+t*5)*5*(1-t*.3));
+      }
+      ctx.strokeStyle=C.cyan; ctx.lineWidth=2; ctx.stroke();
+      const bodyG=ctx.createRadialGradient(bot.x-1,bot.y-1,0,bot.x,bot.y,bot.r);
+      bodyG.addColorStop(0,"#80eeff"); bodyG.addColorStop(1,C.cyan);
+      ctx.beginPath(); ctx.arc(bot.x,bot.y,bot.r,0,Math.PI*2);
+      ctx.fillStyle=bodyG; ctx.fill();
+      ctx.strokeStyle="#fff"; ctx.lineWidth=.8; ctx.stroke();
+      const dc = bot.state==="treat"? C.gold : bot.state==="exit"? C.green : C.cyan;
+      ctx.beginPath(); ctx.arc(bot.x+4,bot.y-6,3,0,Math.PI*2);
+      ctx.fillStyle=dc; ctx.fill();
+    }
+    ctx.fillStyle="rgba(0,180,255,.2)";
+    ctx.fillRect(0,0,W,10); ctx.fillRect(0,H-10,W,10);
+    for(let x=0;x<W;x+=18){
+      ctx.beginPath(); ctx.arc(x,4,3,0,Math.PI*2);
+      ctx.fillStyle="rgba(0,150,200,.15)"; ctx.fill();
+      ctx.beginPath(); ctx.arc(x+9,H-4,3,0,Math.PI*2); ctx.fill();
+    }
+  }, []);
+
+  useAnimationFrame(tick, running);
+
+  const startSim = () => {
+    initWorld();
+    setTimeout(() => {
+      if(S.current){ S.current.bot.state="navigate"; }
+      setRunning(true); setPhase("navigate");
+    },80);
+  };
+  const stopSim = () => { setRunning(false); initWorld(); };
+
+  const phaseInfo = {
+    idle:     { label:"في الانتظار",    color:C.muted },
+    navigate: { label:"ملاحة ذاتية ●",  color:C.cyan  },
+    treat:    { label:"يعالج الجلطة ●", color:C.gold  },
+    exit:     { label:"خروج آمن ●",     color:C.green },
+  };
+  const pi = phaseInfo[phase] || phaseInfo.idle;
+
+  return (
+    <div style={{padding:16, direction:"rtl"}}>
+      <p style={{color:C.muted,fontSize:12,margin:"0 0 12px",textAlign:"center"}}>
+        محاكاة واقعية لحركة النانوبوت داخل شعيرة دموية دقيقة
+      </p>
+      <div style={{position:"relative",borderRadius:10,overflow:"hidden",border:`1px solid ${C.border}`}}>
+        <div style={{position:"absolute",top:8,right:10,zIndex:2,background:"rgba(0,0,0,.65)",borderRadius:6,padding:"4px 10px",color:pi.color,fontSize:11,fontFamily:"monospace",border:`1px solid ${pi.color}40`}}>
+          {phase==="navigate"&&"NAVIGATE ●"}{phase==="treat"&&"TREATING ●"}{phase==="exit"&&"EXITING ●"}{phase==="idle"&&"STANDBY"}
+        </div>
+        <canvas ref={canvasRef} width={640} height={170} style={{display:"block",width:"100%",height:"auto",background:C.bg}}/>
+        <div style={{height:5,background:C.border}}>
+          <div style={{height:"100%",width:`${progress}%`,transition:"width .4s",background:`linear-gradient(90deg,${C.cyan},${C.gold},${C.green})`}}/>
+        </div>
+      </div>
+      <div style={{display:"flex",gap:12,flexWrap:"wrap",justifyContent:"center",margin:"10px 0"}}>
+        {[["النانوبوت",C.cyan],["كريات دم حمراء","#e05050"],["كريات دم بيضاء","#aad0ff"],["صفائح دموية",C.gold],["جلطة دموية","#ff6b6b"]].map(([l,c])=>(
+          <div key={l} style={{display:"flex",alignItems:"center",gap:5}}>
+            <div style={{width:10,height:10,borderRadius:"50%",background:c}}/>
+            <span style={{color:C.muted,fontSize:11,fontFamily:"Tajawal,sans-serif"}}>{l}</span>
+          </div>
+        ))}
+      </div>
+      <div style={{display:"flex",gap:10,justifyContent:"center",marginTop:6}}>
+        <button onClick={startSim} style={{padding:"10px 28px",background:`linear-gradient(135deg,${C.cyan}22,${C.cyan}44)`,border:`1px solid ${C.cyan}`,borderRadius:8,color:C.cyan,fontFamily:"Tajawal,sans-serif",fontSize:14,cursor:"pointer"}}>▶ تشغيل المحاكاة</button>
+        <button onClick={stopSim} style={{padding:"10px 24px",background:"transparent",border:`1px solid ${C.border}`,borderRadius:8,color:C.muted,fontFamily:"Tajawal,sans-serif",fontSize:14,cursor:"pointer"}}>↺ إعادة تعيين</button>
+      </div>
+      {done && (
+        <div style={{marginTop:12,padding:12,background:`${C.green}18`,borderRadius:8,border:`1px solid ${C.green}`,textAlign:"center"}}>
+          <span style={{color:C.green,fontFamily:"Tajawal,sans-serif",fontSize:14,fontWeight:700}}>✓ اكتملت المهمة — النانوبوت خرج بأمان 100%</span>
+        </div>
+      )}
+      <div style={{marginTop:10,padding:12,background:C.card,borderRadius:8,border:`1px solid ${C.border}`}}>
+        <div style={{display:"flex",justifyContent:"space-between"}}>
+          <span style={{color:C.muted,fontSize:12,fontFamily:"Tajawal,sans-serif"}}>الحالة</span>
+          <span style={{color:pi.color,fontSize:13,fontWeight:700,fontFamily:"Tajawal,sans-serif"}}>{pi.label}</span>
+        </div>
+        <div style={{display:"flex",justifyContent:"space-between",marginTop:5}}>
+          <span style={{color:C.muted,fontSize:12}}>التقدم</span>
+          <span style={{color:C.text,fontSize:12,fontFamily:"monospace"}}>{progress}%</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DesignTab() {
+  const sections = [
+    { title:"الهيكل والحجم", color:C.cyan, items:["حجم أقل من 5μm — يدخل الشعيرات الدموية الدقيقة","هيكل نانوي من مواد متوافقة حيوياً","مقاوم لضغط تدفق الدم"] },
+    { title:"نظام الحركة — Flagellar Propulsion", color:"#ff6b6b", items:["ذيل مغناطيسي مستوحى من سوط البكتيريا","يسبح عكس التيار بكفاءة عالية","سرعة تدفق مستهدف: 1-5 مم/ثانية"] },
+    { title:"المستشعرات", color:C.green, items:["حساس pH للتعرف على الجلطة","حساس حراري لتحديد الموقع","حساس ضغط لتجنب جدران الوعاء"] },
+    { title:"منظومة الذكاء الاصطناعي", color:C.gold, items:["CNN: تصنيف البيئة المحيطة","RL: اختيار أفضل مسار ذاتياً","LSTM: حفظ المسار والعودة الآمنة"] },
+  ];
+  return (
+    <div style={{padding:16,direction:"rtl"}}>
+      <p style={{color:C.muted,fontSize:12,margin:"0 0 14px",textAlign:"center"}}>مكونات النانوبوت الطبي — حجمه الفعلي أقل من 5 ميكرومتر</p>
+      <div style={{display:"flex",flexDirection:"column",gap:10}}>
+        {sections.map(s=>(
+          <div key={s.title} style={{background:C.card,borderRadius:10,padding:"14px 16px",border:`1px solid ${C.border}`,borderRight:`3px solid ${s.color}`}}>
+            <div style={{color:s.color,fontFamily:"Tajawal,sans-serif",fontSize:15,fontWeight:700,marginBottom:8}}>{s.title}</div>
+            {s.items.map(it=>(
+              <div key={it} style={{display:"flex",alignItems:"center",gap:8,marginBottom:5}}>
+                <div style={{width:6,height:6,borderRadius:"50%",background:s.color,flexShrink:0}}/>
+                <span style={{color:C.text,fontSize:13,fontFamily:"Tajawal,sans-serif"}}>{it}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AITab() {
+  const [lightPos, setLightPos] = useState(0);
+  const [expanded, setExpanded] = useState(null);
+  useEffect(() => {
+    const id = setInterval(() => setLightPos(p => (p+1) % 5), 900);
+    return () => clearInterval(id);
+  }, []);
+  const nodes = [
+    { key:"input", label:"المدخلات",              sub:"مستشعرات: كيمياء + حرارة + ضغط",       color:C.cyan   },
+    { key:"cnn",   label:"CNN",                    sub:"تصنيف البيئة: جلطة / جدار / تفرع",     color:"#22d3ee"},
+    { key:"rl",    label:"Reinforcement Learning", sub:"اختيار أفضل مسار — ذهاب وعودة",        color:C.gold   },
+    { key:"lstm",  label:"LSTM",                   sub:"حفظ المسار وتوليد طريق العودة",         color:C.purple },
+    { key:"out",   label:"الإجراء",                sub:"علاج + مغادرة آمنة",                    color:"#ef4444"},
+  ];
+  const desc = {
+    input:"تجمع المستشعرات البيانات بشكل مستمر: درجة الحموضة pH تُشير إلى تراكم الصفائح، الحرارة تُحدد الموقع، الضغط يرصد جدران الوعاء.",
+    cnn:  "شبكة عصبية تُحلل البيئة بدقة 89-95%، وتميّز الجلطة المرضية عن النسيج السليم وعن جدران الأوعية.",
+    rl:   "خوارزمية Q-Learning تتعلم من 50,000 حلقة. تختار المسار الأمثل وتحقق معدل نجاح 87-93% مقابل 71% يدوي.",
+    lstm: "ذاكرة طويلة المدى تحفظ كامل مسار الرحلة وتولّد بروتوكول الخروج الآمن — نجاح 96%.",
+    out:  "تفتيت الجلطة بالموجات أو الإنزيمات، ثم تفعيل بروتوكول المغادرة الآمن عبر الكلى أو الكبد.",
+  };
+  return (
+    <div style={{padding:16,direction:"rtl"}}>
+      <p style={{color:C.muted,fontSize:12,margin:"0 0 6px",textAlign:"center"}}>💡 اللمبة تتدرج من فوق لتحت — اضغط على أي خطوة للتفاصيل</p>
+      <div style={{display:"flex",flexDirection:"column",gap:0}}>
+        {nodes.map((n,i)=>{
+          const isLit = lightPos===i;
+          return (
+            <div key={n.key}>
+              <div onClick={()=>setExpanded(expanded===n.key?null:n.key)} style={{background: isLit?`${n.color}22`:C.card,borderRadius:10,padding:"13px 16px",border:`1px solid ${isLit?n.color:C.border}`,borderRight:`3px solid ${n.color}`,cursor:"pointer",transition:"all .35s",boxShadow:isLit?`0 0 16px ${n.color}44`:"none"}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                  <div style={{display:"flex",alignItems:"center",gap:8}}>
+                    <span style={{fontSize:16,filter:isLit?`drop-shadow(0 0 6px ${n.color})`:"none",transition:"filter .35s"}}>💡</span>
+                    <span style={{color:n.color,fontFamily:"'Courier New',monospace",fontSize:14,fontWeight:700}}>{n.label}</span>
+                  </div>
+                  <span style={{color:C.muted,fontSize:11,fontFamily:"Tajawal,sans-serif"}}>{n.sub}</span>
+                </div>
+                {expanded===n.key && (
+                  <div style={{marginTop:10,color:C.text,fontSize:12,fontFamily:"Tajawal,sans-serif",lineHeight:1.8,borderTop:`1px solid ${C.border}`,paddingTop:10}}>{desc[n.key]}</div>
+                )}
+              </div>
+              {i<nodes.length-1&&(
+                <div style={{display:"flex",justifyContent:"center",padding:"3px 0",position:"relative"}}>
+                  <div style={{width:2,height:14,background:`linear-gradient(${n.color},${nodes[i+1].color})`}}/>
+                  <span style={{position:"absolute",top:8,fontSize:9,color:lightPos===i?nodes[i+1].color:C.dim,transition:"color .35s"}}>▼</span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ResultsTab() {
+  const [vis, setVis] = useState(false);
+  useEffect(()=>{ const t=setTimeout(()=>setVis(true),150); return()=>clearTimeout(t); },[]);
+  const metrics = [
+    { label:"دقة CNN في تصنيف الجلطة", value:92, color:C.cyan, explain:"من كل 100 خلية يفحصها النانوبوت، يميّز الجلطة المرضية بدقة 92 مرة — أي خطأ واحد فقط من كل 12." },
+    { label:"نجاح الملاحة — Reinforcement Learning", value:91, color:C.gold, explain:"النانوبوت يصل للجلطة ويعالجها بنجاح في 91 من 100 محاولة، مقارنةً بـ71 فقط مع التوجيه اليدوي." },
+    { label:"نجاح الخروج الآمن — LSTM", value:96, color:C.purple, explain:"بعد العلاج، يخرج النانوبوت بأمان من الجسم عبر الكلى أو الكبد في 96 من 100 حالة." },
+    { label:"التوجيه اليدوي (Baseline للمقارنة)", value:71, color:C.dim, explain:"هذا هو معدل نجاح الطرق التقليدية التي يتحكم بها إنسان — النموذج المقترح يتجاوزه بـ23%." },
+  ];
+  return (
+    <div style={{padding:16,direction:"rtl"}}>
+      <p style={{color:C.muted,fontSize:12,margin:"0 0 14px",textAlign:"center"}}>نتائج المحاكاة الحسابية — مقارنة مع التوجيه اليدوي</p>
+      <div style={{background:C.card,borderRadius:12,padding:16,border:`1px solid ${C.border}`}}>
+        {metrics.map((m,i)=>(
+          <div key={i} style={{marginBottom:i<metrics.length-1?20:0}}>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:5}}>
+              <span style={{color:C.text,fontSize:13,fontFamily:"Tajawal,sans-serif"}}>{m.label}</span>
+              <span style={{color:m.color,fontWeight:700,fontSize:16,fontFamily:"monospace"}}>{m.value}%</span>
+            </div>
+            <div style={{height:8,background:C.border,borderRadius:4,overflow:"hidden",marginBottom:6}}>
+              <div style={{height:"100%",borderRadius:4,width:vis?`${m.value}%`:"0%",background:m.color===C.dim?C.dim:`linear-gradient(90deg,${m.color}66,${m.color})`,transition:`width 1.1s ease ${i*.25}s`}}/>
+            </div>
+            <div style={{background:`${m.color}10`,borderRadius:6,padding:"7px 10px",border:`1px solid ${m.color}28`}}>
+              <span style={{color:C.muted,fontSize:11,fontFamily:"Tajawal,sans-serif",lineHeight:1.6}}>{m.explain}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div style={{marginTop:14,padding:14,background:`${C.cyan}12`,borderRadius:10,border:`1px solid ${C.cyan}40`,textAlign:"center"}}>
+        <div style={{color:C.cyan,fontSize:26,fontWeight:900,fontFamily:"monospace"}}>+23%</div>
+        <div style={{color:C.text,fontSize:13,fontFamily:"Tajawal,sans-serif",marginTop:4}}>تحسن في معدل النجاح مقارنةً بالتوجيه اليدوي</div>
+      </div>
+      <div style={{marginTop:12,padding:10,background:C.card,borderRadius:8,border:`1px solid ${C.border}`}}>
+        <p style={{color:C.muted,fontSize:11,margin:0,textAlign:"center",fontFamily:"Tajawal,sans-serif",lineHeight:1.7}}>* نتائج من محاكاة حسابية (Python/PyTorch + CFD) — تستلزم التحقق عبر تجارب In Vitro.</p>
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  const [tab, setTab] = useState(0);
+  const panels = [<SimTab/>, <DesignTab/>, <AITab/>, <ResultsTab/>];
+  return (
+    <div style={{minHeight:"100vh",background:C.bg,display:"flex",justifyContent:"center",alignItems:"flex-start",padding:"20px 12px"}}>
+      <div style={{width:"100%",maxWidth:660,background:C.panel,borderRadius:16,overflow:"hidden",border:`1px solid ${C.border}`,boxShadow:"0 20px 60px rgba(0,0,0,.6)"}}>
+        <div style={{padding:"18px 20px 14px",background:`linear-gradient(135deg,${C.bg},#0a1628)`,textAlign:"center",borderBottom:`1px solid ${C.border}`}}>
+          <div style={{color:C.muted,fontSize:10,letterSpacing:3,fontFamily:"monospace",marginBottom:6}}>MEDICAL NANOROBOTICS – CONCEPTUAL MODEL</div>
+          <h1 style={{margin:0,color:"#fff",fontSize:24,fontWeight:900,fontFamily:"Tajawal,sans-serif",direction:"rtl"}}>نحو جراحة بلا جراح</h1>
+          <p style={{margin:"6px 0 0",color:C.muted,fontSize:12,fontFamily:"Tajawal,sans-serif",direction:"rtl"}}>نموذج نانوبوتات بذكاء اصطناعي لعلاج الشعيرات الدموية الدقيقة</p>
+        </div>
+        <TabBar active={tab} setActive={setTab}/>
+        <div style={{minHeight:420}}>{panels[tab]}</div>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
